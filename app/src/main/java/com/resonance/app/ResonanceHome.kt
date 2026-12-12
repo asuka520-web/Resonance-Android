@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.abs
 
 internal data class PlaybackClock(val mid: String, val positionMs: Long, val listeningMinutes: Long)
@@ -26,53 +23,54 @@ internal fun PlayerStatus.withoutClock() = copy(positionMs = 0, listeningTimeMs 
 
 @Composable
 internal fun HomePlate(
-    song: QqCatalogueTrack?, cover: ArtworkLoad, renderer: HomeSandRenderer, ticker: FrameTicker,
-    visible: Boolean, cold: Boolean, systemMotion: Boolean, playing: Boolean, current: Boolean,
-    onPlayPause: () -> Unit, onExpand: () -> Unit, onSearch: () -> Unit, onFirstPattern: () -> Unit,
-    onPrevious: () -> Unit, onNext: () -> Unit, compact: Boolean, header: @Composable () -> Unit, mode: @Composable () -> Unit,
-    artworkSlot: @Composable (@Composable () -> Unit) -> Unit = { it() }
+    song: QqCatalogueTrack?, sky: Int, visible: Boolean, strike: Long?, player: PlayerStatus,
+    current: Boolean, compact: Boolean, clock: androidx.compose.runtime.State<PlaybackClock>,
+    onPlayPause: () -> Unit, onExpand: () -> Unit, onSearch: () -> Unit, onQueue: () -> Unit,
+    onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Float) -> Unit, onDetails: () -> Unit,
+    header: @Composable () -> Unit, mode: @Composable () -> Unit, favorite: @Composable () -> Unit
 ) {
-    Box(Modifier.edgeToEdgeArt().fillMaxWidth()) {
-        TideBackdrop(cover, Modifier.matchParentSize(), visible)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x3, top = Space.x2),
+    BoxWithConstraints(Modifier.edgeToEdgeArt().fillMaxWidth()) {
+        val width = maxWidth.coerceAtMost(Space.discMax + Space.x8 * 3)
+        val artTap = remember { MutableInteractionSource() }
+        val expand = if (current) onExpand else onPlayPause
+        val gesture = if (current) Modifier.skipGesture(onPrevious, onNext) else Modifier
+        AfterglowScene(sky, visible, player.playing, strike,
+            Modifier.fillMaxWidth().height(width).then(gesture)
+                .clickable(artTap, null, enabled = song != null, onClickLabel = "展开完整播放器", onClick = expand))
+        Row(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x2, top = Space.x2),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { header() }
+            IconAction("搜索歌曲", onSearch, ResonancePalette.sand) {
+                Glyph(ResonanceGlyph.SEARCH, Modifier.size(Space.x5), ResonancePalette.sand)
+            }
+            if (current) IconAction("查看播放队列", onQueue, ResonancePalette.sand) {
+                Glyph(ResonanceGlyph.LIBRARY, Modifier.size(Space.x5), ResonancePalette.sand)
+            }
+        }
+        if (song != null) Column(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x5, top = width * .77f)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = Space.profileScoreHeight), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable(artTap, null, onClick = expand)) {
+                    SleeveTitle(song.name, large = true)
+                    ResonanceText(song.artist, TypeSize.track, color = ResonancePalette.sand, english = true)
+                }
+                favorite()
+            }
+            if (current) SoundTimeline(song, clock, player.durationMs.takeIf { it > 0 } ?: song.durationMs, onSeek)
+            Row(Modifier.fillMaxWidth().padding(vertical = Space.x1), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).padding(end = Space.x2)) { header() }
-                IconAction("搜索歌曲", onSearch, ResonancePalette.ink.copy(.38f), filled = true) {
-                    Glyph(ResonanceGlyph.SEARCH, Modifier.size(Space.x5), ResonancePalette.sand)
+                if (compact || !current) mode() else Spacer(Modifier.size(Space.touch))
+                if (current) IconAction("播放上一首", onPrevious, ResonancePalette.sand) {
+                    Glyph(ResonanceGlyph.PREVIOUS, Modifier.size(Space.x6))
                 }
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val diameter = (maxWidth * .58f).coerceAtMost(Space.discMax)
-                SandPlate(song?.mid.orEmpty(), Modifier.fillMaxWidth().height(diameter + Space.x5),
-                    opacity = .65f, animated = true, background = Color.Transparent,
-                    animation = SandAnimation(renderer, ticker, visible, playing = playing, cold = cold,
-                        systemMotion = systemMotion, onFirstPattern = onFirstPattern, priority = 2,
-                        sigmaDp = Motion.HomeSigmaDp, needleOrigin = Offset(.5f, .5f)))
-                if (compact) Box(Modifier.align(Alignment.BottomStart).padding(start = Space.x3)
-                    .background(ResonancePalette.ink.copy(.46f), CircleShape)) { mode() }
-                Box(Modifier.size(diameter)) {
-                    artworkSlot {
-                        TideDisc(cover, visible, playing, Modifier.fillMaxSize(), onPrevious.takeIf { current },
-                            onNext.takeIf { current }, if (current) onExpand else onPlayPause.takeIf { song != null })
-                    }
-                }
-            }
-            if (song != null) Row(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x3, top = Space.x2),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.x2)) {
-                Column(Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null,
-                    onClick = if (current) onExpand else onPlayPause)) {
-                    Text(song.name, style = resonanceTextStyle(if (song.name.length > 16) TypeSize.song else TypeSize.deckTitle,
-                        FontWeight.ExtraBold, english = true), color = ResonancePalette.artTitle,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    ResonanceText(song.artist, TypeSize.body, color = ResonancePalette.muted, english = true)
-                }
-                IconAction(if (compact) "播放或暂停" else if (current && playing) "暂停当前歌曲" else "播放当前歌曲",
-                    onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.listCover) {
-                    PlayPauseMorph(current && playing, Modifier.size(Space.x8))
+                IconAction(if (compact) "播放或暂停" else if (current && player.playing) "暂停当前歌曲" else "播放当前歌曲",
+                    onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.miniHeight) {
+                    PlayPauseMorph(current && (player.playing || player.loading && player.playRequested), Modifier.size(Space.x8))
                 }
                 if (current) IconAction("播放下一首", onNext, ResonancePalette.sand) {
                     Glyph(ResonanceGlyph.NEXT, Modifier.size(Space.x6))
+                }
+                IconAction("当前歌曲详情", onDetails, ResonancePalette.sand) {
+                    Glyph(ResonanceGlyph.DETAILS, Modifier.size(Space.x5))
                 }
             }
         }
@@ -82,9 +80,9 @@ internal fun HomePlate(
 @Composable
 internal fun TideAction(label: String, onClick: () -> Unit, modifier: Modifier, primary: Boolean = false) {
     val press = remember { MutableInteractionSource() }
-    val color = if (primary) ResonancePalette.signal else ResonancePalette.sand
+    val color = if (primary) ResonancePalette.ink else ResonancePalette.sand
     Row(modifier.heightIn(min = Space.touch).clip(CircleShape).clickable(press, null, onClick = onClick)
-        .resonancePress(press).background(color.copy(if (primary) .15f else .035f), CircleShape)
+        .resonancePress(press).background(if (primary) LocalGlow.current else color.copy(.055f), CircleShape)
         .border(Space.thin, color.copy(if (primary) .05f else .18f), CircleShape),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         if (primary) Glyph(ResonanceGlyph.WAVE, Modifier.size(Space.x4).padding(end = Space.x1), color)

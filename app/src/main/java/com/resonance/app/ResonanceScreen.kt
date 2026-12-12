@@ -320,16 +320,16 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
         }
         pickup.reset()
     }
-    val controlsActive = !expandedPlayer && !pickupVisible && detailSong == null && !showIntent && !showScoreReset && feedbackSong == null && !showDirectionHistory
+    val controlsActive = !showQueue && !expandedPlayer && !pickupVisible && detailSong == null && !showIntent && !showScoreReset && feedbackSong == null && !showDirectionHistory
     val homeActive = tab == 0 && controlsActive
     val ticker = ResonanceEngine.clock
     SideEffect { ResonanceEngine.updatePlayback(player.playing, player.mid) }
     DisposableEffect(Unit) {
         onDispose { ResonanceEngine.updatePlayback(false, ""); ticker.cancelSand() }
     }
-    val renderer = remember { HomeSandRenderer() }
+    val sky = rememberSky(seed?.mid.orEmpty())
+    var strike by remember { mutableStateOf<Long?>(null) }
     val logo = remember { MotionFloat(0f) }
-    var coldPlate by rememberSaveable { mutableStateOf(true) }
     val plateVisible by remember(listState) { derivedStateOf { listState.partVisible("resonance-plate") } }
     val logoVisible by remember(listState) { derivedStateOf { listState.partVisible("resonance-logo") || listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
     val animatePlate = homeActive && plateVisible
@@ -360,7 +360,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
         if (!pendingStrike) return@LaunchedEffect
         if (!plateVisible || tab != 0 || !motionEnvironment.systemEnabled) pendingStrike = false
         else if (animatePlate && motionEnabled) {
-            renderer.strike(ticker)
+            strike = ticker.request(Motion.Strike, sand = true)
             pendingStrike = false
         }
     }
@@ -402,11 +402,11 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
     LaunchedEffect(expandedPlayer,current?.mid,detailSong?.mid) {
         if(connected)(detailSong?.mid?:current?.mid?.takeIf {expandedPlayer})?.let(onRefreshFavorite)
     }
-    ResonanceTheme { CompositionLocalProvider(LocalResonanceMotion provides motionEnabled) {
+    ResonanceTheme { CompositionLocalProvider(LocalResonanceMotion provides motionEnabled, LocalGlow provides ResonancePalette.skyAccents[sky]) {
         SharedTransitionLayout(Modifier.fillMaxSize()) {
         val shared = this
         Box(Modifier.fillMaxSize().onGloballyPositioned { playerHost = it.positionInRoot() }) {
-        val soften = showIntent || detailSong != null || showScoreReset || feedbackSong != null || showDirectionHistory
+        val soften = showQueue || showIntent || detailSong != null || showScoreReset || feedbackSong != null || showDirectionHistory
         val scene = if (soften && musicMotion && motionEnvironment.systemEnabled) Modifier.blur(Space.x2) else Modifier
         Scaffold(modifier = if (expandedPlayer) scene.clearAndSetSemantics {} else scene,
             containerColor=ResonancePalette.ink,bottomBar={
@@ -462,30 +462,22 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                 if(page==0) {
                     val refreshSimilar: () -> Unit = { seed?.let { QqLibrary.similar(it.mid) } }
                     item(key = "resonance-plate") {
-                        HomePlate(seed, seedCover, renderer, ticker, animatePlate, coldPlate,
-                            motionEnvironment.systemEnabled, player.playing, current != null,
+                        HomePlate(seed, sky, animatePlate, strike, player, current != null, compact, clock,
                             onPlayPause = { if (current != null) onToggle() else seed?.let(onPlay) },
                             onExpand = {
                                 pickup.reset()
                                 openedFromHome = true
                                 openedWithPickup = false
                                 expandedPlayer = true
-                            }, onSearch = { tab = 1 }, onFirstPattern = { coldPlate = false },
-                            onPrevious = onPrevious, onNext = onNext, compact = compact,
+                            },
+                            onSearch = { tab = 1 }, onQueue = { showQueue = true },
+                            onPrevious = onPrevious, onNext = onNext, onSeek = onSeek,
+                            onDetails = { detailSong = seed },
                             header = {
                                 TopBar(connected, ticker, logo, animatePlate && logoVisible) { if (connected) tab = 3 else onLogin() }
                             },
                             mode = { ModeButton(player, onPlaybackMode) },
-                            artworkSlot = { artwork ->
-                                if (sharedArtwork && current != null && seedArtwork != null) {
-                                    AnimatedVisibility(!expandedPlayer || !openedFromHome,
-                                        enter = EnterTransition.None, exit = ExitTransition.None) {
-                                        Box(Modifier.fillMaxSize().then(shared.playerArtwork(current.mid, false, this, "home"))) {
-                                            artwork()
-                                        }
-                                    }
-                                } else artwork()
-                            })
+                            favorite = { seed?.let { FavoriteControl(it, library, onFavorite, compact = true) } })
                     }
                     item {
                         HomeHero(connected, seed, onLogin, refreshSimilar, onSurprise) {
@@ -507,25 +499,17 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                                 if(recommendations.picks.isNotEmpty()) ({onPlayRecommendation(null)}) else null)
                         }
                         item {
-                            HomeRecommendationReason(recommendations, showRecommendationReason) {
-                                showRecommendationReason = !showRecommendationReason
-                            }
-                        }
-                        items(recommendations.picks.distinctBy { it.track.mediaId },
-                            key = { "resonance-pick-${it.track.mediaId}" }) { pick ->
-                            tracksByMid[pick.track.mediaId.removePrefix("qq:")]?.let { song ->
-                                val transition = if (motionEnabled) Modifier.animateItem(
-                                    fadeInSpec = tween(Motion.BatchEnter),
-                                    placementSpec = tween(Motion.BatchMove, easing = Motion.responsive),
-                                    fadeOutSpec = tween(Motion.BatchExit)
-                                ) else Modifier
-                                Column(transition) {
-                                    TrackRow(song, pick.reason, song.mid == player.mid,
-                                        { onPlayRecommendation(song.mid) }, { detailSong = song }, unfamiliar = pick.unfamiliar)
-                                    if (showRecommendationReason && pick.reason.isNotBlank()) {
-                                        Text(pick.reason, color = ResonancePalette.signal, fontSize = TypeSize.secondary)
+                            val batch = recommendations.picks.distinctBy { it.track.mediaId }
+                            if (batch.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.x4)) {
+                                items(batch, key = { it.track.mediaId }) { pick ->
+                                    tracksByMid[pick.track.mediaId.removePrefix("qq:")]?.let { song ->
+                                        RecommendationSleeve(song, pick.reason, pick.unfamiliar,
+                                            { onPlayRecommendation(song.mid) }, { detailSong = song })
                                     }
                                 }
+                            }
+                            HomeRecommendationReason(recommendations, showRecommendationReason) {
+                                showRecommendationReason = !showRecommendationReason
                             }
                         }
                     }
@@ -598,7 +582,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                         {if(library.openedPlaylist!=null) QqLibrary.closePlaylist() else onSync()},
                         if(library.openedPlaylist!=null)"返回收藏" else if(library.syncing)"同步中…" else "同步收藏")}
                     if (library.openedPlaylist == null && library.favorites.isNotEmpty() && search.isBlank() && !showCatalogueDetails) {
-                        item { CollectionShelf(library.favorites) }
+                        item { CollectionShelf(library.favorites, onPlay) }
                     }
                     item { SearchField(search, { search = it }, "搜索歌曲、歌手") }
                     if(library.openedPlaylist==null && connected) item {
@@ -849,8 +833,8 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
             current?.let { song ->
                 val useShared = sharedArtwork && !pickupVisible && !openedWithPickup
                 val plate = if (useShared && !openedFromHome) shared.playerArtwork(song.mid, true, this) else Modifier
-                val cover = if (useShared && seedCover.image != null)
-                    shared.playerArtwork(song.mid, false, this, if (openedFromHome) "home" else "dock") else Modifier
+                val cover = if (useShared && !openedFromHome && seedCover.image != null)
+                    shared.playerArtwork(song.mid, false, this, "dock") else Modifier
                 NowPlaying(expandedPlayer && !showQueue, song, seedCover, player, clock, plate, cover, library.genres[song.mid]?.labels.orEmpty(),
                     GenreLookupPolicy.description(library.genres[song.mid]), notice,
                     onClose = { closeNowPlaying() }, onPlayPause = onToggle, onPrevious = onPrevious, onNext = onNext,
@@ -1062,10 +1046,10 @@ fun DirectionChangeBanner(notice:DirectionNotice?,modifier:Modifier=Modifier, sk
     val interaction = remember { MutableInteractionSource() }
     if(compact) IconButton(onClick={onFavorite(song.mid)},enabled=enabled,interactionSource=interaction,
         modifier=Modifier.semantics {contentDescription=label}) {
-        Box(Modifier.size(Space.favoriteDisk).resonancePress(interaction).clip(CircleShape).background(if(liked)Selected else Raised),contentAlignment=Alignment.Center) {
+        Box(Modifier.size(Space.favoriteDisk).resonancePress(interaction).clip(CircleShape),contentAlignment=Alignment.Center) {
             if(busy)SandPlate(song.mid, Modifier.size(Space.x6), density = .18f)
             else Glyph(if(song.mid in library.favoriteUncertain)ResonanceGlyph.REFRESH else ResonanceGlyph.HEART,
-                Modifier.size(Space.x5),if(liked && enabled)Accent else Muted)
+                Modifier.size(Space.x6),if(liked && enabled)LocalGlow.current else ResonancePalette.sand)
         }
     } else OutlineButton(onClick={onFavorite(song.mid)},enabled=enabled) {
         Glyph(ResonanceGlyph.HEART,Modifier.size(Space.heartGlyph),if(liked)Accent else Muted)

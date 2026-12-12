@@ -36,21 +36,24 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
-internal const val ResonanceBackgroundArgb = 0xFF0B131B
+internal const val ResonanceBackgroundArgb = 0xFF150F1C
 
 internal object ResonancePalette {
+    val skyAccents = arrayOf(Color(0xFFFFAD72), Color(0xFFE3BAFF), Color(0xFF86EDDF), Color(0xFFFFD088),
+        Color(0xFFA4BAFF), Color(0xFFFFA99B), Color(0xFFAFCAFF), Color(0xFFA2EDD4))
+    val vinyl = Color(0xFF100D13)
     val ink = Color(ResonanceBackgroundArgb)
-    val surface = Color(0xFF172632)
-    val raised = Color(0xFF263847)
-    val line = Color(0xFF354857)
-    val plate = Color(0xFF182E3B)
-    val sand = Color(0xFFF3F7FA)
-    val signal = Color(0xFFBDE8F3)
-    val muted = Color(0xFFA7B6C4)
+    val surface = Color(0xFF251D2D)
+    val raised = Color(0xFF3B2C40)
+    val line = Color(0xFF503D51)
+    val plate = Color(0xFF382338)
+    val sand = Color(0xFFFFF5DE)
+    val signal = Color(0xFFFFAD72)
+    val muted = Color(0xFFC6B8C5)
     val warm = Color(0xFFE4A18B)
     val artTitle = Color(0xFFFAFCFE)
-    val fieldCenter = Color(0xFF335769)
-    val fieldOuter = Color(0xFF12232F)
+    val fieldCenter = Color(0xFF63374E)
+    val fieldOuter = Color(0xFF221729)
 }
 
 internal object Space {
@@ -64,6 +67,7 @@ internal object Space {
     val touch = 48.dp
     val listCover = 56.dp
     val dockCover = 42.dp
+    val sleeve = 154.dp
     val discMax = 360.dp
     val frost = 12.dp
     val collectionHeight = 128.dp
@@ -122,6 +126,7 @@ internal object TypeSize {
     val panelTitle = 24.sp
     val songLine = 28.08.sp
     val largeNumber = 32.sp
+    val sunTitle = 62.sp
     val deckTitle = 36.sp
     val companionNumber = 54.sp
     val wordmarkTracking = 1.5.sp

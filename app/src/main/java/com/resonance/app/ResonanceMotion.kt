@@ -48,6 +48,7 @@ import kotlin.math.sqrt
 
 /** All timing is in milliseconds. A FrameTicker advances only while the window can draw. */
 internal object Motion {
+    const val SkyFade = 640
     const val DiscPeriodMs = 26000
     const val SwipeDistanceDp = 48
     const val Scatter = 220

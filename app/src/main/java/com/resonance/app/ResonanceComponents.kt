@@ -118,6 +118,7 @@ internal fun ResonanceText(
 @Composable
 internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, visible: Boolean, credit: Boolean = false, onAccount: () -> Unit) {
     val animate = LocalResonanceMotion.current && visible
+    val glow = LocalGlow.current
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().heightIn(min = Space.touch), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(Space.x6)) {
@@ -127,7 +128,7 @@ internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, 
                 val height = Motion.logoHeight(index, time / Motion.NanosPerMs.toFloat(), envelope)
                 val x = size.width * (.14f + index * .21f)
                 val half = size.height * height / 2
-                drawLine(ResonancePalette.signal, Offset(x, center.y - half), Offset(x, center.y + half),
+                drawLine(glow, Offset(x, center.y - half), Offset(x, center.y + half),
                     strokeWidth = Space.logoStroke.toPx(), cap = StrokeCap.Round)
             }
         }
@@ -531,9 +532,9 @@ internal fun Dock(
                             Glyph(glyph, Modifier.size(Space.navGlyph).graphicsLayer {
                                 scaleX = iconScale.value
                                 scaleY = scaleX
-                            }, if (selected || highlighted) ResonancePalette.signal else ResonancePalette.muted)
+                            }, if (selected || highlighted) LocalGlow.current else ResonancePalette.muted)
                         }
-                        ResonanceText(label, TypeSize.secondary, color = if (selected) ResonancePalette.sand else ResonancePalette.muted,
+                        ResonanceText(label, TypeSize.secondary, color = if (selected) LocalGlow.current else ResonancePalette.muted,
                             weight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }

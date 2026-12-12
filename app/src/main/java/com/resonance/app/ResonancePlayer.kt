@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
@@ -91,7 +92,7 @@ internal fun PickupArtwork(image: ImageBitmap, pickup: PlayerPickup, host: Offse
     Image(image, null, Modifier.offset {
         IntOffset((Motion.mix(from.left, to.left, fraction) - host.x).roundToInt(),
             (Motion.mix(from.top, to.top, fraction) - host.y).roundToInt())
-    }.size(width, height).clip(CircleShape), contentScale = ContentScale.Crop)
+    }.size(width, height).clip(Corners.card), contentScale = ContentScale.Crop)
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -159,23 +160,30 @@ internal fun NowPlaying(
                     verticalArrangement = Arrangement.spacedBy(Space.x3)) {
                     BoxWithConstraints(Modifier.edgeToEdgeArt().fillMaxWidth()
                         .onGloballyPositioned { boardVisible = !it.boundsInWindow().isEmpty }, contentAlignment = Alignment.Center) {
-                        val diameter = (maxWidth * .76f).coerceAtMost(Space.discMax)
-                        SandPlate(song.mid, Modifier.fillMaxWidth().height(diameter + Space.x8 * 2).then(plateTransition),
+                        val diameter = (maxWidth * .68f).coerceAtMost(Space.discMax)
+                        SandPlate(song.mid, Modifier.fillMaxWidth().height(diameter + Space.x8 * 2).then(plateTransition), opacity = .52f,
                             animated = true, background = androidx.compose.ui.graphics.Color.Transparent,
                             animation = SandAnimation(renderer, ticker, boardActive, player.playing, cold = firstPattern,
                                 onFirstPattern = { firstPattern = false }, priority = 3,
                                 needleOrigin = Offset(.5f, .5f)))
-                        TideDisc(cover, boardActive, player.playing, Modifier.size(diameter)
-                            .onGloballyPositioned { pickup?.destination = it.boundsInRoot() }
-                            .then(coverTransition).graphicsLayer { alpha = if (showLiftedCover) 0f else 1f },
-                            onPrevious, onNext)
+                        var opened by remember(song.mid) { mutableStateOf(false) }
+                        LaunchedEffect(song.mid) { opened = true }
+                        val reveal = resonanceAnimatedValue(if (opened) 1f else 0f, Motion.SkyFade, Motion.release, "vinyl")
+                        Box(Modifier.size(diameter).offset(x = diameter * -.10f).skipGesture(onPrevious, onNext)) {
+                            Vinyl(cover, boardActive, player.playing, Modifier.fillMaxSize(.96f).align(Alignment.CenterStart)
+                                .graphicsLayer { translationX = diameter.toPx() * .32f * reveal.value })
+                            Box(Modifier.matchParentSize().onGloballyPositioned { pickup?.destination = it.boundsInRoot() }
+                                .then(coverTransition).graphicsLayer { alpha = if (showLiftedCover) 0f else 1f }
+                                .shadow(Space.x4, Corners.cover).clip(Corners.cover).background(ResonancePalette.plate)) {
+                                if (cover.image == null) SandPlate(song.mid, Modifier.matchParentSize())
+                                ArtworkTransition(cover, Modifier.matchParentSize(), Corners.cover, visible = boardVisible, focus = true)
+                            }
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(song.name, color = ResonancePalette.sand,
-                                style = resonanceTextStyle(TypeSize.song, FontWeight.ExtraBold, true),
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            ResonanceText(song.artist, TypeSize.body, color = ResonancePalette.muted, english = true)
+                            SleeveTitle(song.name, large = false)
+                            ResonanceText(song.artist, TypeSize.track, color = ResonancePalette.muted, english = true)
                         }
                         favorite()
                     }
