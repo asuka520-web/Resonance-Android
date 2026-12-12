@@ -2,7 +2,6 @@ package com.resonance.app
 
 import android.os.Trace
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -284,7 +283,7 @@ internal fun ResonanceGraph(renderer: GraphSandRenderer, scores: List<GenreScore
         LaunchedEffect(completedTracks, active) {
             if (active) renderer.drop(completedTracks, minOf(grant(), if (ticker.reducedQuality) count / 2 else count), ticker)
         }
-        Canvas(placed.clip(Corners.plate).background(ResonancePalette.plate).drawWithCache {
+        Canvas(placed.clip(Corners.plate).drawWithCache {
             val paint = sandPaint(Space.mainGrain.toPx(), 255)
             val scale = density
             onDrawBehind {

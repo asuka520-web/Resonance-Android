@@ -151,6 +151,30 @@ class QqAccountActivity : ComponentActivity() {
                     getSharedPreferences("resonance_settings",MODE_PRIVATE).edit().putString("qq_playback_range",range.name).apply()
                     PlaybackStateBus.publish(PlaybackStateBus.value.copy(playbackRange=range.name))
                 },onClearScores=QqLibrary::clearScores,onSongFeedback=QqLibrary::songFeedback, liveClock=playbackClock,
+                queueTracks = {
+                    controller?.let { active ->
+                        val timeline = active.currentTimeline
+                        val shuffle = active.shuffleModeEnabled
+                        var index = timeline.getFirstWindowIndex(shuffle)
+                        buildList {
+                            while (index in 0 until active.mediaItemCount) {
+                                QqLibrary.track(active.getMediaItemAt(index).mediaId.removePrefix("qq:"))?.let { add(it) }
+                                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffle)
+                            }
+                        }
+                    }.orEmpty()
+                },
+                onQueueTrack = { mid ->
+                    controller?.let { active ->
+                        val index = (0 until active.mediaItemCount).firstOrNull {
+                            active.getMediaItemAt(it).mediaId.removePrefix("qq:") == mid
+                        }
+                        if (index != null) {
+                            active.seekToDefaultPosition(index)
+                            active.play()
+                        }
+                    }
+                },
                 onNetEaseLogin = { NetEaseAccountActivity.open(this@QqAccountActivity) })
             if (showLogin) ResonanceTheme {
                 SheetScaffold(onDismissRequest = { closeLogin() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

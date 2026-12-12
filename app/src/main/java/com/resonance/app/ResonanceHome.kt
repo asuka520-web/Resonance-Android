@@ -1,6 +1,8 @@
 package com.resonance.app
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -8,13 +10,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -30,69 +29,66 @@ internal fun HomePlate(
     song: QqCatalogueTrack?, cover: ArtworkLoad, renderer: HomeSandRenderer, ticker: FrameTicker,
     visible: Boolean, cold: Boolean, systemMotion: Boolean, playing: Boolean, current: Boolean,
     onPlayPause: () -> Unit, onExpand: () -> Unit, onSearch: () -> Unit, onFirstPattern: () -> Unit,
+    onPrevious: () -> Unit, onNext: () -> Unit, compact: Boolean, header: @Composable () -> Unit, mode: @Composable () -> Unit,
     artworkSlot: @Composable (@Composable () -> Unit) -> Unit = { it() }
 ) {
-    val shape = Corners.plate
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.x2)) {
-        if (song != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.x2)) {
-                    Box(Modifier.size(Space.statusDot).background(ResonancePalette.signal, CircleShape))
-                    ResonanceText(if (!current) "待播放" else if (playing) "正在播放" else "已暂停", TypeSize.secondary,
-                        color = ResonancePalette.muted)
-                }
-                IconAction("搜索歌曲", onSearch, ResonancePalette.muted) {
-                    Glyph(ResonanceGlyph.SEARCH, Modifier.size(Space.x5), ResonancePalette.muted)
+    Box(Modifier.edgeToEdgeArt().fillMaxWidth()) {
+        TideBackdrop(cover, Modifier.matchParentSize(), visible)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x3, top = Space.x2),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = Space.x2)) { header() }
+                IconAction("搜索歌曲", onSearch, ResonancePalette.ink.copy(.38f), filled = true) {
+                    Glyph(ResonanceGlyph.SEARCH, Modifier.size(Space.x5), ResonancePalette.sand)
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.x3)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.x1)) {
-                    Text(song.name, style = resonanceTextStyle(TypeSize.deckTitle, FontWeight.Bold, english = true),
-                        color = ResonancePalette.artTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val diameter = (maxWidth * .58f).coerceAtMost(Space.discMax)
+                SandPlate(song?.mid.orEmpty(), Modifier.fillMaxWidth().height(diameter + Space.x5),
+                    opacity = .65f, animated = true, background = Color.Transparent,
+                    animation = SandAnimation(renderer, ticker, visible, playing = playing, cold = cold,
+                        systemMotion = systemMotion, onFirstPattern = onFirstPattern, priority = 2,
+                        sigmaDp = Motion.HomeSigmaDp, needleOrigin = Offset(.5f, .5f)))
+                if (compact) Box(Modifier.align(Alignment.BottomStart).padding(start = Space.x3)
+                    .background(ResonancePalette.ink.copy(.46f), CircleShape)) { mode() }
+                Box(Modifier.size(diameter)) {
+                    artworkSlot {
+                        TideDisc(cover, visible, playing, Modifier.fillMaxSize(), onPrevious.takeIf { current },
+                            onNext.takeIf { current }, if (current) onExpand else onPlayPause.takeIf { song != null })
+                    }
+                }
+            }
+            if (song != null) Row(Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x3, top = Space.x2),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.x2)) {
+                Column(Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null,
+                    onClick = if (current) onExpand else onPlayPause)) {
+                    Text(song.name, style = resonanceTextStyle(if (song.name.length > 16) TypeSize.song else TypeSize.deckTitle,
+                        FontWeight.ExtraBold, english = true), color = ResonancePalette.artTitle,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                     ResonanceText(song.artist, TypeSize.body, color = ResonancePalette.muted, english = true)
                 }
-                IconAction(if (current && playing) "暂停当前歌曲" else "播放当前歌曲",
-                    onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.touch) {
-                    PlayPauseMorph(current && playing, Modifier.size(Space.x6))
+                IconAction(if (compact) "播放或暂停" else if (current && playing) "暂停当前歌曲" else "播放当前歌曲",
+                    onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.listCover) {
+                    PlayPauseMorph(current && playing, Modifier.size(Space.x8))
+                }
+                if (current) IconAction("播放下一首", onNext, ResonancePalette.sand) {
+                    Glyph(ResonanceGlyph.NEXT, Modifier.size(Space.x6))
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val height = (maxWidth * .55f).coerceIn(Space.heroMinHeight, Space.heroMaxHeight)
-            Row(Modifier.fillMaxWidth().height(height).clip(shape).background(ResonancePalette.plate)
-                .border(Space.thin, ResonancePalette.line, shape)) {
-                if (song != null) Box(Modifier.weight(1.24f).fillMaxHeight().background(ResonancePalette.surface)) {
-                    artworkSlot {
-                        NeedleArtwork(song.mid, cover, renderer, ticker, Modifier.fillMaxSize(), RectangleShape,
-                            visible = visible)
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxHeight().background(Brush.radialGradient(
-                    listOf(ResonancePalette.fieldCenter, ResonancePalette.fieldOuter)))) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val rule = ResonancePalette.signal.copy(alpha = .20f)
-                        repeat(4) { step ->
-                            drawCircle(rule, size.minDimension * (.13f + .13f * step), style = Stroke(Space.thin.toPx()))
-                        }
-                        drawLine(rule, Offset(center.x, 0f), Offset(center.x, size.height), Space.thin.toPx())
-                        drawLine(rule, Offset(0f, center.y), Offset(size.width, center.y), Space.thin.toPx())
-                    }
-                    SandPlate(song?.mid.orEmpty(), Modifier.matchParentSize(), opacity = .76f, animated = true,
-                        background = Color.Transparent, animation = SandAnimation(renderer, ticker, visible,
-                            playing = playing, cold = cold, systemMotion = systemMotion, onFirstPattern = onFirstPattern,
-                            priority = 2, sigmaDp = Motion.HomeSigmaDp, needleOrigin = Offset(.91f, .04f)))
-                    if (current) Box(Modifier.align(Alignment.TopEnd).padding(Space.x1)) {
-                        IconAction("展开完整播放器", onExpand, ResonancePalette.ink, filled = true) {
-                            Glyph(ResonanceGlyph.EXPAND, Modifier.size(Space.x5), ResonancePalette.artTitle)
-                        }
-                    }
-                    ResonanceText("共振波面", TypeSize.caption,
-                        Modifier.align(Alignment.BottomEnd).padding(end = Space.x3, bottom = Space.x3),
-                        color = ResonancePalette.sand)
-                }
-            }
-        }
+    }
+}
+
+@Composable
+internal fun TideAction(label: String, onClick: () -> Unit, modifier: Modifier, primary: Boolean = false) {
+    val press = remember { MutableInteractionSource() }
+    val color = if (primary) ResonancePalette.signal else ResonancePalette.sand
+    Row(modifier.heightIn(min = Space.touch).clip(CircleShape).clickable(press, null, onClick = onClick)
+        .resonancePress(press).background(color.copy(if (primary) .15f else .035f), CircleShape)
+        .border(Space.thin, color.copy(if (primary) .05f else .18f), CircleShape),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (primary) Glyph(ResonanceGlyph.WAVE, Modifier.size(Space.x4).padding(end = Space.x1), color)
+        ResonanceText(label, TypeSize.action, color = color, weight = FontWeight.Bold, lines = 2)
     }
 }
 
@@ -107,10 +103,10 @@ internal fun HomeHero(
                 lines = 2, weight = FontWeight.Bold)
         }
         if (!connected) PrimaryButton("连接我的 QQ 音乐", onLogin, Modifier.fillMaxWidth())
-        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            if (song != null) TextAction("相似推荐", onSimilar, ResonancePalette.sand)
-            TextAction("随心听", onSurprise, ResonancePalette.muted)
-            TextAction("调整这次选歌", onIntent, ResonancePalette.muted)
+        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.x2)) {
+            if (song != null) TideAction("相似推荐", onSimilar, Modifier.weight(1.2f), primary = true)
+            TideAction("随心听", onSurprise, Modifier.weight(.88f))
+            TideAction("调整这次选歌", onIntent, Modifier.weight(1.24f))
         }
     }
 }

@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -92,7 +91,7 @@ internal fun PickupArtwork(image: ImageBitmap, pickup: PlayerPickup, host: Offse
     Image(image, null, Modifier.offset {
         IntOffset((Motion.mix(from.left, to.left, fraction) - host.x).roundToInt(),
             (Motion.mix(from.top, to.top, fraction) - host.y).roundToInt())
-    }.size(width, height).clip(Corners.card), contentScale = ContentScale.Crop)
+    }.size(width, height).clip(CircleShape), contentScale = ContentScale.Crop)
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -111,6 +110,7 @@ internal fun NowPlaying(
     plateTransition: Modifier, coverTransition: Modifier, labels: Set<String>, genreStatus: String,
     notice: DirectionNotice?, onClose: () -> Unit, onPlayPause: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit,
     onSeek: (Float) -> Unit, onRetry: () -> Unit, onSimilar: () -> Unit, onMore: () -> Unit, onLess: () -> Unit,
+    skips: Int, onMode: (String) -> Unit, onDetails: () -> Unit, onQueue: () -> Unit,
     onHistory: () -> Unit, favorite: @Composable () -> Unit, queueControls: @Composable () -> Unit,
     pickup: PlayerPickup? = null, showLiftedCover: Boolean = false
 ) {
@@ -132,12 +132,13 @@ internal fun NowPlaying(
         .then(if (duringPickup) Modifier.clearAndSetSemantics {} else Modifier)) {
         Box(Modifier.matchParentSize().background(ResonancePalette.ink.copy(alpha = .72f))
             .clickable(onClick = onClose).semantics { contentDescription = "关闭播放器" })
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.94f)
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight()
             .offset { IntOffset(0, panelOffset.roundToInt()) }
-            .clip(Corners.sheet).background(ResonancePalette.ink)
+            .background(ResonancePalette.ink)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .semantics { paneTitle = "播放器" }) {
-            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            TideBackdrop(cover, Modifier.fillMaxWidth().fillMaxHeight(.73f), motion)
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Box(Modifier.fillMaxWidth().height(Space.touch)
                     .draggable(rememberDraggableState { panelOffset = (panelOffset + it).coerceAtLeast(0f) },
                         orientation = Orientation.Vertical, onDragStopped = { velocity ->
@@ -149,55 +150,72 @@ internal fun NowPlaying(
                             Glyph(ResonanceGlyph.DOWN, Modifier.size(Space.x5))
                         }
                     }
-                    ResonanceText("正在播放", TypeSize.secondary, color = ResonancePalette.muted)
+                    ResonanceText(if (player.playing) "正在播放" else "已暂停", TypeSize.secondary)
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = Space.x3)) {
+                        IconAction("歌曲详情", onDetails, ResonancePalette.sand) { Glyph(ResonanceGlyph.DETAILS) }
+                    }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = Space.x5),
                     verticalArrangement = Arrangement.spacedBy(Space.x3)) {
-                    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1.12f)
+                    BoxWithConstraints(Modifier.edgeToEdgeArt().fillMaxWidth()
                         .onGloballyPositioned { boardVisible = !it.boundsInWindow().isEmpty }, contentAlignment = Alignment.Center) {
-                        SandPlate(song.mid, Modifier.matchParentSize().then(plateTransition), animated = true,
-                            background = ResonancePalette.fieldOuter,
+                        val diameter = (maxWidth * .76f).coerceAtMost(Space.discMax)
+                        SandPlate(song.mid, Modifier.fillMaxWidth().height(diameter + Space.x8 * 2).then(plateTransition),
+                            animated = true, background = androidx.compose.ui.graphics.Color.Transparent,
                             animation = SandAnimation(renderer, ticker, boardActive, player.playing, cold = firstPattern,
                                 onFirstPattern = { firstPattern = false }, priority = 3,
-                                needleOrigin = Offset(.5f, .94f)))
-                        val artworkSize = (maxWidth * .68f).coerceAtMost(Space.playerCoverMax)
-                        Box(Modifier.size(artworkSize).onGloballyPositioned { pickup?.destination = it.boundsInRoot() }
-                            .then(coverTransition).graphicsLayer { alpha = if (showLiftedCover) 0f else 1f }) {
-                            NeedleArtwork(song.mid, cover, renderer, ticker, Modifier.matchParentSize(), Corners.card,
-                                dropShadow = true, visible = boardVisible)
-                        }
+                                needleOrigin = Offset(.5f, .5f)))
+                        TideDisc(cover, boardActive, player.playing, Modifier.size(diameter)
+                            .onGloballyPositioned { pickup?.destination = it.boundsInRoot() }
+                            .then(coverTransition).graphicsLayer { alpha = if (showLiftedCover) 0f else 1f },
+                            onPrevious, onNext)
                     }
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = Space.touch),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(song.name, color = ResonancePalette.sand, style = resonanceTextStyle(TypeSize.song, FontWeight.ExtraBold, true),
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(song.name, color = ResonancePalette.sand,
+                                style = resonanceTextStyle(TypeSize.song, FontWeight.ExtraBold, true),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
                             ResonanceText(song.artist, TypeSize.body, color = ResonancePalette.muted, english = true)
                         }
-                        Box(Modifier.align(Alignment.CenterEnd)) { favorite() }
+                        favorite()
                     }
                     TuningRuler(song.mid, player.durationMs, clock, onSeek)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        ModeButton(player, onMode)
                         IconAction("上一首", onPrevious, ResonancePalette.sand) {
                             Glyph(ResonanceGlyph.PREVIOUS, Modifier.size(Space.x6))
                         }
-                        IconAction("播放或暂停", onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.miniHeight) {
+                        IconAction("播放或暂停", onPlayPause, ResonancePalette.sand, filled = true, diameter = Space.trackHeight) {
                             PlayPauseMorph(player.playing || (player.loading && player.playRequested), Modifier.size(Space.x8))
                         }
                         IconAction("下一首", onNext, ResonancePalette.sand) {
                             Glyph(ResonanceGlyph.NEXT, Modifier.size(Space.x6))
                         }
+                        IconAction("播放队列", onQueue, ResonancePalette.signal) {
+                            Canvas(Modifier.size(Space.nextGlyph)) {
+                                val stroke = Space.focus.toPx()
+                                for (i in 1..3) {
+                                    val y = size.height * i / 4
+                                    drawLine(ResonancePalette.signal, Offset(0f, y),
+                                        Offset(size.width * (if (i == 3) .46f else .7f), y), stroke)
+                                }
+                                drawCircle(ResonancePalette.signal, size.width * .13f, Offset(size.width * .77f, size.height * .76f))
+                                drawLine(ResonancePalette.signal, Offset(size.width * .86f, size.height * .76f),
+                                    Offset(size.width * .86f, size.height * .28f), stroke)
+                            }
+                        }
                     }
                     if (player.message.contains("无法播放")) {
                         ErrorState("这首歌暂时无法播放", player.message, "重试", onRetry)
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TextAction("暂时少放", onLess, ResonancePalette.muted)
+                        TideAction("相似推荐", onSimilar, Modifier.weight(1f), primary = true)
+                        TextAction("多来这种", onMore, ResonancePalette.signal)
+                    }
                     if (labels.isNotEmpty()) CompleteTagRow(labels)
                     else Text(genreStatus, fontSize = TypeSize.secondary, color = ResonancePalette.muted)
-                    PrimaryButton("相似推荐", onSimilar, Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.x2)) {
-                        TextAction("多来这种", onMore, ResonancePalette.signal)
-                        TextAction("暂时少放", onLess, ResonancePalette.muted)
-                    }
                     HorizontalDivider(color = ResonancePalette.line)
                     queueControls()
                     TextAction("最近换向记录", onHistory, ResonancePalette.signal)
@@ -205,7 +223,7 @@ internal fun NowPlaying(
                         fontSize = TypeSize.caption, color = ResonancePalette.muted, modifier = Modifier.padding(bottom = Space.x5))
                 }
             }
-            DirectionChangeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.x8))
+            DirectionChangeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.x8), skips)
         }
     }
 }
@@ -224,12 +242,11 @@ private fun TuningRuler(mid: String, durationMs: Long, clock: State<PlaybackCloc
                 Canvas(Modifier.fillMaxWidth().height(Space.x4)) {
                     val lineY = size.height / 2
                     val activeX = state.value * size.width
-                    drawLine(ResonancePalette.line, Offset(0f, lineY), Offset(size.width, lineY), Space.thin.toPx())
-                    drawLine(ResonancePalette.sand, Offset(0f, lineY), Offset(activeX, lineY), Space.thin.toPx())
-                    for (tick in 0..24) {
-                        val x = tick * size.width / 24
-                        val half = if (tick % 4 == 0) Space.x1.toPx() else Space.thin.toPx()
-                        drawLine(if (x <= activeX) ResonancePalette.sand else ResonancePalette.muted,
+                    val ticks = (size.width / Space.opticalInset.toPx()).toInt().coerceAtLeast(1)
+                    for (tick in 0..ticks) {
+                        val x = tick * size.width / ticks
+                        val half = if (tick % 5 == 0) Space.x2.toPx() else Space.statusDot.toPx()
+                        drawLine(if (x <= activeX) ResonancePalette.sand else ResonancePalette.muted.copy(.55f),
                             Offset(x, lineY - half), Offset(x, lineY + half), Space.thin.toPx())
                     }
                 }

@@ -48,13 +48,14 @@ import kotlin.math.sqrt
 
 /** All timing is in milliseconds. A FrameTicker advances only while the window can draw. */
 internal object Motion {
+    const val DiscPeriodMs = 26000
+    const val SwipeDistanceDp = 48
     const val Scatter = 220
     const val Gather = 700
     const val ParticleDelay = 300
     const val TrackChange = Scatter + Gather + ParticleDelay
     const val Cover = 200
     const val Needle = 1040
-    const val NeedleArtworkCue = 160
     const val BatchMove = 320
     const val BatchEnter = 200
     const val PickupOpen = 260
@@ -159,7 +160,7 @@ internal object ResonanceEngine {
         get() {
             val frame = clock.sandTime
             if (frame != levelFrame) {
-                frameLevel = Motion.simulatedLevel(frame / 1_000_000_000f)
+                frameLevel = TideMeter.read() ?: Motion.simulatedLevel(frame / 1_000_000_000f)
                 levelFrame = frame
             }
             return frameLevel
@@ -195,6 +196,7 @@ internal class FrameTicker {
     fun hasSandWork(): Boolean = time < sandUntil
     fun setVisibleBoard(owner: Any, active: Boolean) {
         if (active) visibleBoards[owner] = Unit else visibleBoards.remove(owner)
+        TideMeter.visible = visibleBoards.isNotEmpty()
     }
 
     fun reportFrame(costNanos: Long, windowFrame: Boolean = false) {

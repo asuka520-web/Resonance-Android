@@ -1,6 +1,12 @@
 package com.resonance.app
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -40,7 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,8 +97,6 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun resonanceTextStyle(size: TextUnit, weight: FontWeight, english: Boolean) = TextStyle(
@@ -113,7 +116,7 @@ internal fun ResonanceText(
 }
 
 @Composable
-internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, visible: Boolean, onAccount: () -> Unit) {
+internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, visible: Boolean, credit: Boolean = false, onAccount: () -> Unit) {
     val animate = LocalResonanceMotion.current && visible
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().heightIn(min = Space.touch), verticalAlignment = Alignment.CenterVertically) {
@@ -124,7 +127,7 @@ internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, 
                 val height = Motion.logoHeight(index, time / Motion.NanosPerMs.toFloat(), envelope)
                 val x = size.width * (.14f + index * .21f)
                 val half = size.height * height / 2
-                drawLine(ResonancePalette.warm, Offset(x, center.y - half), Offset(x, center.y + half),
+                drawLine(ResonancePalette.signal, Offset(x, center.y - half), Offset(x, center.y + half),
                     strokeWidth = Space.logoStroke.toPx(), cap = StrokeCap.Round)
             }
         }
@@ -132,21 +135,38 @@ internal fun TopBar(connected: Boolean, ticker: FrameTicker, logo: MotionFloat, 
             Text("Resonance", color = ResonancePalette.sand,
                 style = resonanceTextStyle(TypeSize.title, FontWeight.ExtraBold, english = true), letterSpacing = TypeSize.logoTracking,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ResonanceText("by Ardolie", TypeSize.caption, color = ResonancePalette.muted, english = true)
+            if (credit) ResonanceText("by Ardolie", TypeSize.caption, color = ResonancePalette.muted, english = true)
         }
-        Row(Modifier.heightIn(min = Space.touch).clickable(interaction, LocalIndication.current, role = Role.Button,
+        Row(Modifier.heightIn(min = Space.touch).clickable(interaction, null, role = Role.Button,
             onClick = onAccount).resonancePress(interaction),
             horizontalArrangement = Arrangement.spacedBy(Space.statusDot), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(Space.connectionDot).background(ResonancePalette.signal, CircleShape))
-            ResonanceText(if (connected) "QQ 音乐已连接" else "连接 QQ 音乐", TypeSize.secondary, color = ResonancePalette.muted, english = true)
+            ResonanceText(if (connected) "QQ 音乐已连接" else "连接 QQ 音乐", TypeSize.secondary, color = ResonancePalette.sand)
         }
     }
 }
 
 
+// Cache a few blur steps instead of building a new render effect on every frame.
+@Composable
+internal fun AnimatedVisibilityScope.focusTransition(enabled: Boolean, duration: Int): Modifier {
+    if (!enabled || android.os.Build.VERSION.SDK_INT < 31) return Modifier
+    val amount = transition.animateFloat({ tween(duration, easing = Motion.responsive) }, label = "focus") {
+        if (it == EnterExitState.Visible) 0f else 1f
+    }
+    val density = LocalDensity.current
+    val effects = remember(density) {
+        Array(7) { i ->
+            val radius = with(density) { Space.statusDot.toPx() * i / 6 }
+            if (i == 0) null else BlurEffect(radius, radius, TileMode.Clamp)
+        }
+    }
+    return Modifier.graphicsLayer { renderEffect = effects[(amount.value * 6f).roundToInt().coerceIn(0, 6)] }
+}
+
 @Composable
 internal fun ArtworkTransition(cover: ArtworkLoad, modifier: Modifier, shape: Shape,
-    dropShadow: Boolean = false, visible: Boolean = true) {
+    dropShadow: Boolean = false, visible: Boolean = true, focus: Boolean = false) {
     val animate = LocalResonanceMotion.current && visible
     var lastReady by remember { mutableStateOf(cover.image) }
     LaunchedEffect(cover) { if (!cover.pending) lastReady = cover.image }
@@ -158,30 +178,11 @@ internal fun ArtworkTransition(cover: ArtworkLoad, modifier: Modifier, shape: Sh
             (fadeIn(spec) + scaleIn(spec, Motion.CoverInitialScale)) togetherWith fadeOut(spec)
         }, label = "cover") { bitmap ->
             if (bitmap == null) Box(Modifier.fillMaxSize())
-            else Image(bitmap, null, Modifier.fillMaxSize().then(shadow).clip(shape), contentScale = ContentScale.Crop)
+            else Image(bitmap, null, Modifier.fillMaxSize().then(focusTransition(focus, Motion.Cover)).then(shadow).clip(shape), contentScale = ContentScale.Crop)
         }
     } else if (image != null) {
         Image(image, null, modifier.then(shadow).clip(shape), contentScale = ContentScale.Crop)
     }
-}
-
-@Composable
-internal fun NeedleArtwork(trackId: String, cover: ArtworkLoad, renderer: HomeSandRenderer, ticker: FrameTicker,
-    modifier: Modifier, shape: Shape, visible: Boolean, dropShadow: Boolean = false) {
-    val animate = visible && LocalResonanceMotion.current
-    var presented by remember { mutableStateOf(cover) }
-    var presentedId by remember { mutableStateOf(trackId) }
-    LaunchedEffect(trackId, cover, animate) {
-        if (animate && cover.pending && presented.image != null) return@LaunchedEffect
-        if (animate && presentedId != trackId && presented.image != null) {
-            withTimeoutOrNull(Motion.Needle.toLong()) {
-                snapshotFlow { renderer.artworkCueReached(trackId, ticker) }.first { it }
-            }
-        }
-        presentedId = trackId
-        presented = cover
-    }
-    ArtworkTransition(if (animate) presented else cover, modifier, shape, dropShadow, visible)
 }
 
 @Composable
@@ -224,7 +225,7 @@ private fun ActionButton(onClick: () -> Unit, modifier: Modifier, solid: Boolean
     val interaction = remember { MutableInteractionSource() }
     val surface = if (solid) Modifier.background(if (enabled) ResonancePalette.signal else ResonancePalette.surface)
         else Modifier.border(Space.focus, if (enabled) ResonancePalette.sand else ResonancePalette.muted, CircleShape)
-    Box(modifier.heightIn(min = Space.touch).clickable(interaction, LocalIndication.current, enabled = enabled,
+    Box(modifier.heightIn(min = Space.touch).clip(CircleShape).clickable(interaction, null, enabled = enabled,
         role = Role.Button, onClick = onClick)
         .resonancePress(interaction).clip(CircleShape).then(surface).padding(horizontal = Space.x3, vertical = Space.opticalInset),
         contentAlignment = Alignment.Center) {
@@ -238,8 +239,8 @@ private fun ActionButton(onClick: () -> Unit, modifier: Modifier, solid: Boolean
 @Composable
 internal fun TextAction(label: String, onClick: () -> Unit, color: Color, description: String = label, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
-    Box(Modifier.sizeIn(minWidth = Space.touch, minHeight = Space.touch)
-        .clickable(interaction, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+    Box(Modifier.sizeIn(minWidth = Space.touch, minHeight = Space.touch).clip(CircleShape)
+        .clickable(interaction, null, enabled = enabled, role = Role.Button, onClick = onClick)
         .resonancePress(interaction)
         .semantics { contentDescription = description }.padding(horizontal = Space.opticalInset), contentAlignment = Alignment.Center) {
         ResonanceText(label, TypeSize.action, color = color, english = true)
@@ -376,14 +377,45 @@ private val homeDestinations = listOf("为你" to ResonanceGlyph.HOME, "发现" 
     "收藏" to ResonanceGlyph.LIBRARY, "我的" to ResonanceGlyph.PERSON)
 
 @Composable
+internal fun ModeButton(player: PlayerStatus, onMode: (String) -> Unit) {
+    val mode = PlaybackMode.parse(player.playbackMode)
+    val modeColor = if (mode == PlaybackMode.SEQUENTIAL) ResonancePalette.sand else ResonancePalette.signal
+    IconAction("播放模式：${mode.label}，点按切换", { onMode(mode.next().name) }, modeColor) {
+        val motion = LocalResonanceMotion.current
+        AnimatedContent(mode, transitionSpec = {
+            if (motion) (fadeIn(tween(Motion.PlayMorph)) + scaleIn(tween(Motion.PlayMorph), .74f)) togetherWith
+                fadeOut(tween(Motion.Press))
+            else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        }, label = "mode") { shown ->
+            when (shown) {
+                PlaybackMode.SINGLE -> RepeatGlyph(modeColor, single = true)
+                PlaybackMode.LOOP -> RepeatGlyph(modeColor, single = false)
+                PlaybackMode.SHUFFLE -> ShuffleGlyph(modeColor)
+                PlaybackMode.SEQUENTIAL -> Canvas(Modifier.size(Space.shuffleGlyph)) {
+                    val w = size.width
+                    val stroke = Space.focus.toPx()
+                    for (line in 1..3) {
+                        val y = line * .25f
+                        drawLine(modeColor, Offset(.1f*w, y*w), Offset(.61f*w, y*w), stroke, StrokeCap.Round)
+                    }
+                    drawLine(modeColor, Offset(.82f*w, .21f*w), Offset(.82f*w, .8f*w), stroke, StrokeCap.Round)
+                    drawLine(modeColor, Offset(.68f*w, .66f*w), Offset(.82f*w, .8f*w), stroke, StrokeCap.Round)
+                    drawLine(modeColor, Offset(.96f*w, .66f*w), Offset(.82f*w, .8f*w), stroke, StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun Dock(
     tab: Int, song: QqCatalogueTrack?, player: PlayerStatus, clock: State<PlaybackClock>, cover: ImageBitmap?,
     ticker: FrameTicker, onTab: (Int) -> Unit, onExpand: () -> Unit, onMode: (String) -> Unit,
     onToggle: () -> Unit, onNext: () -> Unit,
-    pickup: PlayerPickup, onCoverBounds: (Rect) -> Unit,
+    compact: Boolean, pickup: PlayerPickup, onCoverBounds: (Rect) -> Unit,
     artworkSlot: @Composable (Boolean, @Composable () -> Unit) -> Unit = { _, content -> content() }
 ) {
-    val shape = Corners.dock
+    val shape = if (song == null || compact) CircleShape else Corners.dock
     val animate = LocalResonanceMotion.current
     val playhead = remember { SmoothPlayhead() }
     val dockGlass = remember {
@@ -398,8 +430,9 @@ internal fun Dock(
     }
     Column(Modifier.navigationBarsPadding().padding(start = Space.x3, end = Space.x3, bottom = Space.x3, top = Space.x1)
         .fillMaxWidth().shadow(Space.x2, shape).clip(shape)
-        .background(dockGlass).border(Space.thin, glassRim, shape)) {
-        if (song != null) {
+        .background(dockGlass).border(Space.thin, glassRim, shape)
+        .then(if (animate) Modifier.animateContentSize(tween(Motion.Navigation, easing = Motion.responsive)) else Modifier)) {
+        if (song != null && !compact) {
             Canvas(Modifier.fillMaxWidth().height(Space.progressLine)) {
                 val frame = clock.value
                 val advancing = animate && player.playing
@@ -451,16 +484,7 @@ internal fun Dock(
                         ResonanceText(subtitle, TypeSize.secondary, color = ResonancePalette.muted, english = true)
                     }
                 }
-                val mode = PlaybackMode.parse(player.playbackMode)
-                val modeColor = if (mode == PlaybackMode.SEQUENTIAL) ResonancePalette.muted else ResonancePalette.signal
-                IconAction("播放模式：${mode.label}，点按切换", { onMode(mode.next().name) }, modeColor) {
-                    when (mode) {
-                        PlaybackMode.SINGLE -> RepeatGlyph(modeColor, single = true)
-                        PlaybackMode.LOOP -> RepeatGlyph(modeColor, single = false)
-                        PlaybackMode.SHUFFLE -> ShuffleGlyph(modeColor)
-                        PlaybackMode.SEQUENTIAL -> ResonanceText(mode.shortLabel, TypeSize.caption, color = modeColor)
-                    }
-                }
+                ModeButton(player, onMode)
                 val playing = player.playing || (player.loading && player.playRequested)
                 IconAction("播放或暂停", onToggle, ResonancePalette.line, outline = true) {
                     PlayPauseMorph(playing, color = ResonancePalette.sand)
@@ -476,8 +500,8 @@ internal fun Dock(
             val selection = resonanceAnimatedValue(tab.toFloat(), Motion.Navigation, Motion.responsive, "navigation")
             Box(Modifier.offset {
                 val position = if (animate) selection.value else tab.toFloat()
-                IntOffset((slotWidth * (position + .5f) - Space.navHalfWidth).roundToPx(), Space.opticalInset.roundToPx())
-            }.size(width = Space.listCover, height = Space.navPillHeight)
+                IntOffset((slotWidth * position + Space.x1).roundToPx(), Space.x1.roundToPx())
+            }.size(width = slotWidth - Space.x2, height = Space.touch)
                 .graphicsLayer {
                     val travel = if (animate) abs(selection.value - tab).coerceIn(0f, 1f) else 0f
                     scaleX = 1f + Motion.NavGlassStretch * travel
@@ -522,14 +546,14 @@ internal fun Dock(
 internal fun IconAction(label: String, onClick: () -> Unit, color: Color, filled: Boolean = false, outline: Boolean = false,
     diameter: Dp = Space.x8 + Space.x3, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    Box(Modifier.size(maxOf(Space.touch, diameter)).clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick)
+    Box(Modifier.size(maxOf(Space.touch, diameter)).clip(CircleShape).clickable(interaction, null, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         val surface = when {
             filled -> Modifier.background(color, CircleShape)
             outline -> Modifier.border(Space.focus, color, CircleShape)
             else -> Modifier
         }
-        Box(Modifier.size(diameter).resonancePress(interaction).then(surface), contentAlignment = Alignment.Center) { content() }
+        Box(Modifier.size(diameter).clip(CircleShape).resonancePress(interaction).then(surface), contentAlignment = Alignment.Center) { content() }
     }
 }
 

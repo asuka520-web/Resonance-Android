@@ -43,6 +43,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -239,6 +240,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
     onFavorite:(String)->Unit={},onRefreshFavorite:(String)->Unit={},onEnrich:(String?)->Unit={},onPlaybackRange:(String)->Unit={},onClearScores:()->Unit={},
     onSongFeedback:(String,Set<String>,Boolean)->Unit={_,_,_->}, liveClock:State<PlaybackClock>?=null,
     onRefreshRecommendation:(String)->Unit={QqLibrary.similar(it)}, onClearTagScore:(String)->Unit=QqLibrary::clearTagScore,
+    queueTracks: () -> List<QqCatalogueTrack> = { emptyList() }, onQueueTrack: (String) -> Unit = {},
     onNetEaseLogin:(()->Unit)?=null) {
     val clock=liveClock ?: rememberUpdatedState(player.clock())
     val context=LocalContext.current
@@ -254,6 +256,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
     val pages = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
     val listState = pages[tab]
     LaunchedEffect(tab) {listState.scrollToItem(0)}
+    var showQueue by remember { mutableStateOf(false) }
     var expandedPlayer by remember {mutableStateOf(false)}
     var detailSong by remember {mutableStateOf<QqCatalogueTrack?>(null)}
     var showIntent by remember {mutableStateOf(false)}
@@ -290,7 +293,8 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
         showGenreAnalysis = false
     }
     val motionEnvironment = rememberMotionEnvironment()
-    val motionEnabled = motionEnvironment.enabled
+    var musicMotion by remember { mutableStateOf(settings.getBoolean("tide_music_motion", true)) }
+    val motionEnabled = motionEnvironment.enabled && musicMotion
     val sharedArtwork = motionEnabled && LocalSharedArtwork.current
     val pickup = remember(current?.mid) { PlayerPickup() }
     val pickupVisible = motionEnabled && pickup.active && current != null
@@ -327,8 +331,14 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
     val logo = remember { MotionFloat(0f) }
     var coldPlate by rememberSaveable { mutableStateOf(true) }
     val plateVisible by remember(listState) { derivedStateOf { listState.partVisible("resonance-plate") } }
-    val logoVisible by remember(listState) { derivedStateOf { listState.partVisible("resonance-logo") } }
+    val logoVisible by remember(listState) { derivedStateOf { listState.partVisible("resonance-logo") || listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
     val animatePlate = homeActive && plateVisible
+    val heroControlsVisible by remember(listState) { derivedStateOf {
+        listState.layoutInfo.visibleItemsInfo.any {
+            it.key == "resonance-plate" && it.offset + it.size > it.size * .38f
+        }
+    } }
+    val compact = tab == 0 && current != null && (seedArtwork != null || seedCover.pending) && heroControlsVisible
     val scores = remember(tab, library.favorites, library.discoveries, library.genres, library.scoreSignals, library.manualScores) {
         if(tab != 2 && connected) library.genreScores().sortedByDescending { abs(it.combined) } else emptyList()
     }
@@ -396,14 +406,16 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
         SharedTransitionLayout(Modifier.fillMaxSize()) {
         val shared = this
         Box(Modifier.fillMaxSize().onGloballyPositioned { playerHost = it.positionInRoot() }) {
-        Scaffold(modifier = if (expandedPlayer) Modifier.clearAndSetSemantics {} else Modifier,
+        val soften = showIntent || detailSong != null || showScoreReset || feedbackSong != null || showDirectionHistory
+        val scene = if (soften && musicMotion && motionEnvironment.systemEnabled) Modifier.blur(Space.x2) else Modifier
+        Scaffold(modifier = if (expandedPlayer) scene.clearAndSetSemantics {} else scene,
             containerColor=ResonancePalette.ink,bottomBar={
             Dock(tab, current, player, clock, seedArtwork, ticker, { showGenreAnalysis = false; tab = it }, {
                 pickup.reset()
                 openedFromHome = false
                 openedWithPickup = false
                 expandedPlayer = true
-            }, onPlaybackMode, onToggle, onNext, pickup, { pickup.origin = it }) { plate, content ->
+            }, onPlaybackMode, onToggle, onNext, compact, pickup, { pickup.origin = it }) { plate, content ->
                 if (sharedArtwork && current != null && !openedWithPickup && !openedFromHome && !pickupVisible) {
                     AnimatedVisibility(!expandedPlayer, enter = EnterTransition.None, exit = ExitTransition.None) {
                         val art = shared.playerArtwork(current.mid, plate, this)
@@ -441,11 +453,11 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                     }
                 }) { (page, library) ->
             val pageList = if (page == 2 && library.openedPlaylist != null) rememberLazyListState() else pages[page]
-            LazyColumn(Modifier.fillMaxSize(), state = pageList,
-                contentPadding = PaddingValues(horizontal = Space.x5, vertical = Space.x3),
+            LazyColumn(Modifier.fillMaxSize().then(focusTransition(motionEnabled, Motion.PageFade)), state = pageList,
+                contentPadding = PaddingValues(start = Space.x5, end = Space.x5, top = if (page == 0) 0.dp else Space.x3, bottom = Space.x3),
                 verticalArrangement = Arrangement.spacedBy(Space.x2)) {
-                item(key = "resonance-logo") {
-                    TopBar(connected, ticker, logo, page == tab && controlsActive && logoVisible) { if (connected) tab = 3 else onLogin() }
+                if (page != 0) item(key = "resonance-logo") {
+                    TopBar(connected, ticker, logo, page == tab && controlsActive && logoVisible, credit = page == 3) { if (connected) tab = 3 else onLogin() }
                 }
                 if(page==0) {
                     val refreshSimilar: () -> Unit = { seed?.let { QqLibrary.similar(it.mid) } }
@@ -459,6 +471,11 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                                 openedWithPickup = false
                                 expandedPlayer = true
                             }, onSearch = { tab = 1 }, onFirstPattern = { coldPlate = false },
+                            onPrevious = onPrevious, onNext = onNext, compact = compact,
+                            header = {
+                                TopBar(connected, ticker, logo, animatePlate && logoVisible) { if (connected) tab = 3 else onLogin() }
+                            },
+                            mode = { ModeButton(player, onPlaybackMode) },
                             artworkSlot = { artwork ->
                                 if (sharedArtwork && current != null && seedArtwork != null) {
                                     AnimatedVisibility(!expandedPlayer || !openedFromHome,
@@ -541,6 +558,11 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                         }
                     }
                     val entries = browserEntries.orEmpty()
+                    if (entries.size > 1 && discoverySearch.isBlank()) item {
+                        DiscoveryFeature(entries.first().song) {
+                            onPlayDiscovery(entries.take(100).map { it.song.mid }, entries.first().song.mid)
+                        }
+                    }
                     if (entries.isNotEmpty()) item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${entries.size} 首可浏览", fontSize = TypeSize.secondary, color = Muted, modifier = Modifier.weight(1f))
@@ -575,6 +597,9 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                     item {SectionHeader(library.openedPlaylist?.name ?: "我的收藏",
                         {if(library.openedPlaylist!=null) QqLibrary.closePlaylist() else onSync()},
                         if(library.openedPlaylist!=null)"返回收藏" else if(library.syncing)"同步中…" else "同步收藏")}
+                    if (library.openedPlaylist == null && library.favorites.isNotEmpty() && search.isBlank() && !showCatalogueDetails) {
+                        item { CollectionShelf(library.favorites) }
+                    }
                     item { SearchField(search, { search = it }, "搜索歌曲、歌手") }
                     if(library.openedPlaylist==null && connected) item {
                         val coverage=if(library.favorites.isEmpty())0 else library.taggedCount*100/library.favorites.size
@@ -622,13 +647,25 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                         if(topGenres.isNotEmpty()) Text(topGenres.joinToString(" · ") {"${genreName(it.key)} ${it.value} 首"},
                             modifier=Modifier.padding(top=Space.statusDot),fontSize=TypeSize.caption,color=Muted)
                     }
-                    item {Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(Space.wordmarkGap)) {listOf("全部","已识别曲风","待补齐","待重试","暂无资料").forEachIndexed {i,label ->
-                        ResonanceChip(label, filter == i) { filter = i }
-                    }}}
-                    val browsing = if(library.openedPlaylist!=null) library.playlistTracks else library.favorites
+                    val recent = library.openedPlaylist == null && filter == -1
+                    item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.wordmarkGap)) {
+                            ResonanceChip("全部", filter == 0 || filter == -1 && !recent) { filter = 0 }
+                            if (library.openedPlaylist == null) ResonanceChip("最近播放", recent) { filter = -1 }
+                            listOf("已识别曲风","待补齐","待重试","暂无资料").forEachIndexed { i, label ->
+                                ResonanceChip(label, filter == i + 1) { filter = i + 1 }
+                            }
+                        }
+                    }
+                    val browsing = when {
+                        library.openedPlaylist != null -> library.playlistTracks
+                        recent -> library.listening.asReversed().distinctBy { it.mediaId }
+                            .mapNotNull { tracksByMid[it.mediaId.removePrefix("qq:")] }
+                        else -> library.favorites
+                    }
                     val filtered=browsing.filter {song -> (search.isBlank() || song.name.contains(search,true) || song.artist.contains(search,true)) &&
                         when(filter) {
-                            0 -> true
+                            -1, 0 -> true
                             1 -> GenreLookupPolicy.status(library.genres[song.mid])==GenreLookupStatus.READY
                             2 -> GenreLookupPolicy.status(library.genres[song.mid])!=GenreLookupStatus.READY
                             3 -> GenreLookupPolicy.status(library.genres[song.mid])==GenreLookupStatus.RETRY
@@ -645,7 +682,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                     }
                     if (filtered.isEmpty() && !library.syncing && !playlistError) item {
                         if (!connected) EmptyState("连接 QQ 音乐，自动带回你的收藏。", "连接 QQ 音乐", onLogin)
-                        else EmptyState("暂无符合条件的歌曲。", if (search.isNotBlank() || filter != 0) "全部" else "同步收藏", {
+                        else EmptyState(if (recent && search.isBlank()) "播放过的歌曲会出现在这里。" else "暂无符合条件的歌曲。", if (search.isNotBlank() || filter != 0) "全部" else "同步收藏", {
                             if (search.isNotBlank() || filter != 0) { search = ""; filter = 0 } else onSync()
                         })
                     }
@@ -673,20 +710,31 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                         }
                     }
                 } else {
-                    item { OutlineButton("曲风分析", { showGenreAnalysis = true }, Modifier.fillMaxWidth()) }
-                    item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.x2),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("共振图谱", Modifier.weight(1f), fontSize = TypeSize.title, fontWeight = FontWeight.Black)
-                            Text("正分叠加，负分反相抵消", color = Muted, fontSize = TypeSize.secondary)
+                    item(key = "profile-graph") {
+                        Box(Modifier.fillMaxWidth().clip(Corners.plate).background(Brush.radialGradient(
+                            listOf(ResonancePalette.fieldCenter, ResonancePalette.fieldOuter)))) {
+                            ResonanceGraph(profileRenderer, scores, companionMinutes.value, profileTimeline.newCompletions,
+                                animateGraph, Modifier.fillMaxWidth().aspectRatio(1.42f))
+                            Row(Modifier.fillMaxWidth().padding(Space.x4), verticalAlignment = Alignment.CenterVertically) {
+                                Text("共振图谱", Modifier.weight(1f), fontSize = TypeSize.lead, fontWeight = FontWeight.Bold)
+                                Text("正分叠加，负分反相抵消", color = ResonancePalette.sand, fontSize = TypeSize.caption)
+                            }
+                            ProfileTime(companionMinutes.value, Modifier.align(Alignment.BottomStart))
                         }
                     }
-                    item(key = "profile-graph") {
-                        ResonanceGraph(profileRenderer, scores, companionMinutes.value, profileTimeline.newCompletions,
-                            animateGraph, Modifier.fillMaxWidth().aspectRatio(350f / 280f))
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextAction("曲风分析", { showGenreAnalysis = true }, Accent)
+                            TextAction("调整这次选歌", { draftIntent = library.intent; scoreTab = false; showIntent = true }, Accent)
+                        }
+                        HorizontalDivider(color = SoftLine)
+                        SettingSwitch("音乐动效", "唱片光影、粒子起伏和界面过渡", musicMotion) {
+                            musicMotion = it
+                            settings.edit().putBoolean("tide_music_motion", it).apply()
+                        }
                     }
                     item {
-                        ProfileHours(companionMinutes.value, profileTimeline.week)
+                        ProfileWeek(profileTimeline.week)
                         HorizontalDivider(color = SoftLine)
                     }
                     if (connected) item {
@@ -790,7 +838,7 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
             }
             }
             }
-            DirectionChangeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.scoreTickHeight))
+            DirectionChangeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = Space.scoreTickHeight), if (autoDirection) player.fastSkips else 0)
             }
         }
         }
@@ -803,9 +851,10 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                 val plate = if (useShared && !openedFromHome) shared.playerArtwork(song.mid, true, this) else Modifier
                 val cover = if (useShared && seedCover.image != null)
                     shared.playerArtwork(song.mid, false, this, if (openedFromHome) "home" else "dock") else Modifier
-                NowPlaying(expandedPlayer, song, seedCover, player, clock, plate, cover, library.genres[song.mid]?.labels.orEmpty(),
+                NowPlaying(expandedPlayer && !showQueue, song, seedCover, player, clock, plate, cover, library.genres[song.mid]?.labels.orEmpty(),
                     GenreLookupPolicy.description(library.genres[song.mid]), notice,
                     onClose = { closeNowPlaying() }, onPlayPause = onToggle, onPrevious = onPrevious, onNext = onNext,
+                    skips = if (autoDirection) player.fastSkips else 0, onMode = onPlaybackMode, onQueue = { showQueue = true }, onDetails = { expandedPlayer = false; detailSong = song },
                     onSeek = onSeek, onRetry = { onPlay(song) },
                     onSimilar = { QqLibrary.similar(song.mid); expandedPlayer = false; tab = 0 },
                     onMore = { openFeedback(song, true) }, onLess = { openFeedback(song, false) },
@@ -820,6 +869,21 @@ internal fun ResonanceScreen(library:LibraryState, player:PlayerStatus, onLogin:
                         }
                         PlaybackRangeChoices(player.playbackRange, onPlaybackRange)
                     }, pickup = pickup.takeIf { pickupVisible || openedWithPickup }, showLiftedCover = liftedCover)
+            }
+        }
+        if (showQueue) {
+            val tracks = remember(player.mid, player.queueSize, player.playbackMode, player.playbackRange) { queueTracks() }
+            SheetScaffold(onDismissRequest = { showQueue = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.72f).padding(horizontal = Space.x5)) {
+                    item { SectionHeader("播放队列", { showQueue = false }, "关闭") }
+                    if (tracks.isEmpty()) item { EmptyState("队列里还没有歌曲。") }
+                    items(tracks) { track ->
+                        TrackRow(track, "", track.mid == player.mid,
+                            { onQueueTrack(track.mid); showQueue = false },
+                            { showQueue = false; expandedPlayer = false; detailSong = track })
+                    }
+                }
             }
         }
         if (liftedCover) PickupArtwork(seedArtwork, pickup, playerHost)
@@ -954,22 +1018,33 @@ fun CompleteTagRow(labels:Set<String>,modifier:Modifier=Modifier) {
 }
 
 @Composable
-fun DirectionChangeBanner(notice:DirectionNotice?,modifier:Modifier=Modifier) {
+fun DirectionChangeBanner(notice:DirectionNotice?,modifier:Modifier=Modifier, skips: Int = 0) {
+    var counting by remember { mutableStateOf(false) }
+    var count by remember { mutableIntStateOf(0) }
+    LaunchedEffect(skips) {
+        counting = skips in 1..3
+        if (counting) {
+            count = skips
+            delay(Motion.NoticeLifetime.toLong() / 2)
+            counting = false
+        }
+    }
     var visible by remember {mutableStateOf(false)}
     var shown by remember {mutableStateOf<DirectionNotice?>(null)}
     LaunchedEffect(notice?.id) {
         val remaining=notice?.let {Motion.NoticeLifetime-(SystemClock.elapsedRealtime()-it.createdAt)}?:0
         if(notice!=null && remaining>0) {
-            shown=notice;visible=true;delay(remaining);visible=false
+            count=0;shown=notice;visible=true;delay(remaining);visible=false
         } else visible=false
     }
     val fade = LocalResonanceMotion.current
-    AnimatedVisibility(visible, modifier.padding(horizontal = Space.x6).widthIn(max = Space.x8 * 10 + Space.x5),
+    AnimatedVisibility(visible || counting, modifier.padding(horizontal = Space.x6).widthIn(max = Space.x8 * 10 + Space.x5),
         enter = fadeIn(if (fade) tween(Motion.NoticeEnter, easing = Motion.easeInOut) else snap()),
         exit = fadeOut(if (fade) tween(Motion.NoticeExit, easing = Motion.easeInOut) else snap())) {
         Box(Modifier.clip(Corners.notice).background(Accent.copy(alpha=.96f)).padding(horizontal=Space.sectionGap,vertical=Space.noticeInset)
             .semantics {liveRegion=LiveRegionMode.Polite}) {
-            Text(shown?.message?.takeIf {it.isNotBlank()} ?: (if(shown?.kind=="BATCH")"已换一批" else "已换个方向")+shown?.genres?.takeIf {it.isNotEmpty()}?.sorted()?.joinToString(" · ",prefix=" · ") {genreName(it)}.orEmpty(),
+            if (!visible && count > 0) Text("连续快跳 $count / 4", color = Ink, fontSize = TypeSize.action)
+            else Text(shown?.message?.takeIf {it.isNotBlank()} ?: (if(shown?.kind=="BATCH")"已换一批" else "已换个方向")+shown?.genres?.takeIf {it.isNotEmpty()}?.sorted()?.joinToString(" · ",prefix=" · ") {genreName(it)}.orEmpty(),
                 color=Ink,fontSize=TypeSize.body,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
     }

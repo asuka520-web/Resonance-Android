@@ -183,6 +183,7 @@ internal class HomeSandRenderer {
     private val clarity = MotionFloat(Motion.sigma(Motion.DefaultMatch))
     private val amplitude = MotionFloat(0f)
     private var playStartedAt by mutableStateOf(0L)
+    private var pausedAt = 0L
     private var needleAt by mutableStateOf<Long?>(null)
     private var wasPlaying = false
 
@@ -190,7 +191,8 @@ internal class HomeSandRenderer {
 
     fun update(playing: Boolean, match: Float, ticker: FrameTicker, animate: Boolean, liveClarity: Boolean,
         sigmaDp: Float?, needle: Boolean) {
-        if (playing && amplitude.value(ticker.time) == 0f) playStartedAt = ticker.time
+        if (playing && !wasPlaying) playStartedAt += ticker.time - pausedAt
+        if (!playing && wasPlaying) pausedAt = ticker.time
         if (needle && playing && animate && !wasPlaying) needleAt = ticker.request(Motion.Needle, sand = true)
         wasPlaying = playing
         amplitude.update(if (playing && animate) 1f else 0f, Motion.SandRest, Motion.settle, ticker, animate, sand = true)
@@ -223,11 +225,6 @@ internal class HomeSandRenderer {
     }
 
     fun gatherStartedAt(trackId: String): Long? = pattern?.takeIf { it.trackId == trackId }?.began
-    fun artworkCueReached(trackId: String, ticker: FrameTicker): Boolean {
-        val target = pattern?.takeIf { it.trackId == trackId } ?: return false
-        return target.began?.let { ticker.age(it, sand = true) >= Motion.NeedleArtworkCue } ?: true
-    }
-
     fun finishGather(trackId: String, startedAt: Long): Boolean {
         val current = pattern ?: return false
         if (current.trackId != trackId || current.began != startedAt) return false
@@ -254,11 +251,14 @@ internal class HomeSandRenderer {
         val strike = strikeAt
         val displacement = if (animate && strike != null) Motion.knock(ticker.age(strike, sand = true)) * density else 0f
         val sigma = (if (animate) clarity.value(now) else clarity.value(Long.MAX_VALUE)) * density
-        val playTime = (now - playStartedAt).coerceAtLeast(0) / 1_000_000_000f
+        val playTime = ((if (wasPlaying) now else pausedAt) - playStartedAt).coerceAtLeast(0) / 1_000_000_000f
         val vibration = if (animate) {
             val audioAmplitude = if (live) Motion.mix(.4f, 2f, ResonanceEngine.level) else Motion.sandAmplitude(playTime)
             amplitude.value(now) * audioAmplitude * density
         } else 0f
+        // The large record decks share the existing grain pool, scatter and settling physics.
+        val tide = needleOrigin != null
+        val swell = if (tide && animate) amplitude.value(now) * ResonanceEngine.level else 0f
         val reduce = animate && ticker.reducedQuality
         val waveStart = if (needleOrigin != null && animate) begin?.takeUnless { current.firstEntry } ?: needleAt else null
         val wavePhase = waveStart?.let { Motion.progress(ticker.age(it, sand = true), Motion.Needle) } ?: 1f
@@ -283,8 +283,14 @@ internal class HomeSandRenderer {
             for (index in 0 until count) {
                 val offset = index * ParticleStride
                 val point = index * 2
-                val targetX = particles[offset]
-                val targetY = particles[offset + 1]
+                val targetX = if (tide) particles[offset + 7] else particles[offset]
+                val targetY = if (tide) {
+                    val phase = targetX + layerIndex * .055f
+                    val crest = wave(phase * 1.27f - playTime * .105f)
+                    val foam = wave(phase * 2.6f + playTime * .16f)
+                    val spread = (particles[offset + 1] - .5f) * (.09f + .15f * particles[offset + 5])
+                    .52f + crest * (.10f + .075f * swell) + foam * .032f + spread * (1f + swell)
+                } else particles[offset + 1]
                 val scatteredX = particles[offset + 7]
                 val scatteredY = particles[offset + 8]
                 var x = targetX

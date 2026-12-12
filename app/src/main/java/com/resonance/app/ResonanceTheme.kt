@@ -36,21 +36,21 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
-internal const val ResonanceBackgroundArgb = 0xFF121820
+internal const val ResonanceBackgroundArgb = 0xFF0B131B
 
 internal object ResonancePalette {
     val ink = Color(ResonanceBackgroundArgb)
-    val surface = Color(0xFF1B242D)
-    val raised = Color(0xFF28343F)
-    val line = Color(0xFF34424F)
-    val plate = Color(0xFF19232D)
-    val sand = Color(0xFFEDF2F5)
-    val signal = Color(0xFFACC9E4)
-    val muted = Color(0xFFA9B6C3)
+    val surface = Color(0xFF172632)
+    val raised = Color(0xFF263847)
+    val line = Color(0xFF354857)
+    val plate = Color(0xFF182E3B)
+    val sand = Color(0xFFF3F7FA)
+    val signal = Color(0xFFBDE8F3)
+    val muted = Color(0xFFA7B6C4)
     val warm = Color(0xFFE4A18B)
     val artTitle = Color(0xFFFAFCFE)
-    val fieldCenter = Color(0xFF233D4B)
-    val fieldOuter = Color(0xFF111E28)
+    val fieldCenter = Color(0xFF335769)
+    val fieldOuter = Color(0xFF12232F)
 }
 
 internal object Space {
@@ -64,8 +64,9 @@ internal object Space {
     val touch = 48.dp
     val listCover = 56.dp
     val dockCover = 42.dp
-    val heroMinHeight = 174.dp
-    val heroMaxHeight = 235.dp
+    val discMax = 360.dp
+    val frost = 12.dp
+    val collectionHeight = 128.dp
     val pickupMaxDistance = 300.dp
     val playerCoverMax = 252.dp
     val weekTileWidth = 44.dp
@@ -90,7 +91,6 @@ internal object Space {
     val navGlyph = 21.dp
     val nextGlyph = 22.dp
     val shuffleGlyph = 23.dp
-    val navHalfWidth = 28.dp
     val navPillHeight = 30.dp
     val favoriteDisk = 40.dp
     val miniHeight = 60.dp

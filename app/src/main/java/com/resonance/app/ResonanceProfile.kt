@@ -91,23 +91,28 @@ internal fun profileMinutes(savedMs: Long, clock: State<PlaybackClock>): State<L
     remember(clock, savedMs) { derivedStateOf { maxOf(savedMs / MillisPerMinute, clock.value.listeningMinutes) } }
 
 @Composable
-internal fun ProfileHours(minutes: Long, week: List<ProfileDay>) {
+internal fun ProfileTime(minutes: Long, modifier: Modifier) {
     val font = LocalBricolage.current
     val time = remember(minutes, font) {
         buildAnnotatedString {
-            withStyle(androidx.compose.ui.text.SpanStyle(fontSize = TypeSize.companionNumber, fontWeight = FontWeight.ExtraBold,
+            withStyle(androidx.compose.ui.text.SpanStyle(fontSize = TypeSize.deckTitle, fontWeight = FontWeight.ExtraBold,
                 fontFamily = font, fontFeatureSettings = "tnum")) { append(minutes.toString()) }
             append(" ")
             withStyle(androidx.compose.ui.text.SpanStyle(fontSize = TypeSize.title, fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.SansSerif)) { append("分钟") }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = Space.x3), verticalArrangement = Arrangement.spacedBy(Space.x2)) {
+    Column(modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+        listOf(androidx.compose.ui.graphics.Color.Transparent, ResonancePalette.fieldOuter)))
+        .padding(horizontal = Space.x5, vertical = Space.x4)) {
+        Text(time, color = ResonancePalette.sand)
         Text("陪伴时长", fontSize = TypeSize.action, color = ResonancePalette.signal, fontWeight = FontWeight.Medium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-            Text(time, Modifier.weight(1f, fill = false), color = ResonancePalette.sand)
-            Text("累计听歌时间", Modifier.padding(bottom = Space.x1), fontSize = TypeSize.secondary, color = ResonancePalette.muted)
-        }
+    }
+}
+
+@Composable
+internal fun ProfileWeek(week: List<ProfileDay>) {
+    Column(Modifier.fillMaxWidth().padding(vertical = Space.x2)) {
         val dates = if (week.isNotEmpty()) week else {
             val today = LocalDate.now().dayOfWeek
             List(WeekDays) { ProfileDay(today.minus((WeekDays - 1 - it).toLong()), 0) }

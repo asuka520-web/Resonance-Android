@@ -44,6 +44,9 @@ private class PlaybackAudioProbeSink(sink: AudioSink, private val probe: Playbac
         val finished = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         pending = if (finished) null else buffer
         val end = buffer.position()
+        if (TideMeter.visible && rate > 0 && channels > 0 && end > start) {
+            TideMeter.sample(buffer, start, end, channels)
+        }
         if (probe.active && rate > 0 && channels > 0 && end > start &&
             streamOffsetUs != C.TIME_UNSET && presentationTimeUs != C.TIME_UNSET
         ) {
@@ -57,17 +60,56 @@ private class PlaybackAudioProbeSink(sink: AudioSink, private val probe: Playbac
     }
 
     override fun flush() {
+        TideMeter.clear()
         pending = null
         probe.clearWindows()
         super.flush()
     }
 
     override fun reset() {
+        TideMeter.clear()
         pending = null
         rate = 0
         channels = 0
         streamOffsetUs = C.TIME_UNSET
         probe.clearWindows()
         super.reset()
+    }
+}
+
+// Read a bounded set of already consumed PCM frames. Never move the decoder's cursor or retain audio.
+internal object TideMeter {
+    @Volatile var visible = false
+    @Volatile private var sampledAt = 0L
+    @Volatile private var value = 0f
+
+    fun sample(buffer: ByteBuffer, start: Int, end: Int, channels: Int) {
+        val frameSize = 2 * channels
+        val frames = (end - start) / frameSize
+        if (frames == 0) return
+        val stride = (frames + 63) / 64
+        var energy = 0f
+        var count = 0
+        var frame = 0
+        while (frame < frames) {
+            val pos = start + frame * frameSize
+            val v = buffer.getShort(pos) / 32768f
+            energy += v * v
+            count++
+            frame += stride
+        }
+        val level = (kotlin.math.sqrt(energy / count) * 4f).coerceAtMost(1f)
+        value += (level - value) * if (level > value) .68f else .18f
+        sampledAt = System.nanoTime()
+    }
+
+    fun read(): Float? {
+        val stamp = sampledAt
+        return if (stamp != 0L && System.nanoTime() - stamp < 500_000_000L) value else null
+    }
+
+    fun clear() {
+        sampledAt = 0L
+        value = 0f
     }
 }
